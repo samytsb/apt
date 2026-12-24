@@ -26,9 +26,13 @@ If something breaks, open an issue in
 
 ## After a release of Kubetaro
 
-Run the Repository workflow on `main`. It takes the `.deb` of the last ten releases, signs
-the index, publishes it and installs the app from it.
+Nothing to do: every day, the Repository workflow looks for a new release. It takes the `.deb`
+of the last ten, signs the index, publishes it and installs the app from it. To have it at
+once:
 
 ```sh
 gh workflow run repository.yml --repo samytsb/apt
 ```
+
+GitHub stops the daily run after 60 days without a commit here. It can be turned on again in
+Actions > Repository.

@@ -2,9 +2,12 @@
 #
 # - Every push tries it: the repository is signed with a throwaway key, then a bare Ubuntu and
 #   a bare Debian install an older version from it and upgrade to the last one.
-# - Run it by hand on main (Actions > Repository > Run workflow) after a release of Kubetaro:
-#   it then signs the repository with the real key, publishes it on GitHub Pages and installs
-#   the app from there. The key is the secret APT_SIGNING_KEY.
+# - Every day, it looks for a release of Kubetaro whose package is not in the repository yet.
+#   If there is one, it does the same trial, then signs the repository with the real key,
+#   publishes it on GitHub Pages and installs the app from there. The key is the secret
+#   APT_SIGNING_KEY.
+# - Run it by hand on main (Actions > Repository > Run workflow) not to wait for the next day,
+#   or with "force" to publish again without a new release.
 # The actions are pinned by commit SHA; the comment gives the tag.
 name: Repository
 
@@ -12,7 +15,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "23 5 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: Publish even without a new release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,8 +36,31 @@ defaults:
     shell: bash
 
 jobs:
+  news:
+    name: Look for a new release
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      new: ${{ steps.look.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          new=$(./is-new.sh https://samytsb.github.io/apt)
+          echo "new=$new" | tee -a "$GITHUB_OUTPUT"
+
   packages:
     name: Packages of the last releases
+    needs: news
+    # A push and a pull request do not look for one: they try the repository in any case.
+    if: >
+      !failure() && !cancelled() &&
+      (needs.news.result == 'skipped' || needs.news.outputs.new == 'true' || inputs.force)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -58,6 +91,7 @@ jobs:
   try:
     name: Trial on ${{ matrix.image }}
     needs: packages
+    if: "!failure() && !cancelled() && needs.packages.result == 'success'"
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +124,10 @@ jobs:
 
   publish:
     name: Publish on GitHub Pages
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: >
+      !failure() && !cancelled() && needs.try.result == 'success' &&
+      github.event_name != 'push' && github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main'
     needs: [packages, try]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -129,6 +166,7 @@ jobs:
   installed:
     name: Install on ${{ matrix.image }}
     needs: publish
+    if: "!failure() && !cancelled() && needs.publish.result == 'success'"
     strategy:
       fail-fast: false
       matrix:
