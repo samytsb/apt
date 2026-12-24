@@ -28,7 +28,7 @@ if [ -n "$older" ]; then
 else
   apt-get install -y -qq --no-install-recommends kubetaro > /dev/null
 fi
-newest=$(apt-cache madison kubetaro | head -1 | cut -d'|' -f2 | tr -d ' ')
+newest=$(apt-cache policy kubetaro | sed -n 's/^ *Candidate: //p')
 installed=$(dpkg-query -W -f '${Version}' kubetaro)
 echo "installed: $installed, newest: $newest"
 test "$installed" = "$newest"
