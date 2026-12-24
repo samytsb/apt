@@ -1,0 +1,144 @@
+# Makes the apt repository of Kubetaro from the .deb files of its releases.
+#
+# - Every push tries it: the repository is signed with a throwaway key, then a bare Ubuntu and
+#   a bare Debian install an older version from it and upgrade to the last one.
+# - Run it by hand on main (Actions > Repository > Run workflow) after a release of Kubetaro:
+#   it then signs the repository with the real key, publishes it on GitHub Pages and installs
+#   the app from there. The key is the secret APT_SIGNING_KEY.
+# The actions are pinned by commit SHA; the comment gives the tag.
+name: Repository
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repository-${{ github.ref }}-${{ github.event_name }}
+
+defaults:
+  run:
+    # With pipefail.
+    shell: bash
+
+jobs:
+  packages:
+    name: Packages of the last releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download them and check their SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: samytsb/kubetaro
+        run: |
+          mkdir packages
+          cd packages
+          tags=$(gh release list --exclude-drafts --exclude-pre-releases --limit 10 \
+            --json tagName --jq '.[].tagName')
+          for tag in $tags; do
+            # The first releases have no package.
+            if gh release view "$tag" --json assets --jq '.assets[].name' | grep '\.deb$'; then
+              gh release download "$tag" --pattern '*.deb' --pattern '*.deb.sha256'
+            fi
+          done
+          sha256sum --check -- *.sha256
+          rm -- *.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: packages/
+          retention-days: 7
+          if-no-files-found: error
+
+  try:
+    name: Trial on ${{ matrix.image }}
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages/
+      - name: Sign a repository with a throwaway key
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends apt-utils > /dev/null
+          # The last package under an older version, to upgrade from.
+          dpkg-deb --raw-extract "$(find packages -name '*.deb' | sort -V | tail -1)" older
+          sed -i 's/^Version: .*/Version: 0.0.1/' older/DEBIAN/control
+          dpkg-deb --root-owner-group --build older packages/older.deb
+          gpg --batch --passphrase '' --quick-generate-key Trial ed25519 sign never
+          ./build.sh packages site
+          cat site/dists/stable/Release
+      - name: Install the older version from it, then upgrade
+        run: |
+          python3 -m http.server 8000 --directory site 2> /dev/null &
+          docker run --rm --network host -v "$PWD/try.sh:/try.sh:ro" "${{ matrix.image }}" \
+            /try.sh http://localhost:8000 0.0.1
+
+  publish:
+    name: Publish on GitHub Pages
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [packages, try]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages/
+      - name: Sign the repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends apt-utils > /dev/null
+          gpg --batch --quiet --import <<< "$APT_SIGNING_KEY"
+          ./build.sh packages site
+          # kubetaro.asc is the key that the users have: another one would lock them out.
+          cp kubetaro.asc site/
+          gpg --dearmor < kubetaro.asc > public.gpg
+          gpgv --keyring ./public.gpg site/dists/stable/InRelease > /dev/null
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site/
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  installed:
+    name: Install on ${{ matrix.image }}
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: >
+          docker run --rm -v "$PWD/try.sh:/try.sh:ro" "${{ matrix.image }}"
+          /try.sh https://samytsb.github.io/apt

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kubetaro for Ubuntu and Debian</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.6 system-ui, sans-serif; max-width: 46rem; margin: 12vh auto; padding: 0 1.5rem; }
+h1 { font-size: 1.6rem; line-height: 1.2; }
+pre { font: 14px/1.7 ui-monospace, monospace; overflow-x: auto; padding: 1rem 1.25rem; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 8px; }
+</style>
+</head>
+<body>
+<h1>Kubetaro for Ubuntu and Debian</h1>
+<p>This is the apt repository of <a href="https://github.com/samytsb/kubetaro">Kubetaro</a>, a
+desktop client for Kubernetes. It works on Ubuntu 24.04, Debian 13 and later (x86_64).</p>
+<pre>sudo wget -O /etc/apt/keyrings/kubetaro.asc https://samytsb.github.io/apt/kubetaro.asc
+sudo wget -O /etc/apt/sources.list.d/kubetaro.sources https://samytsb.github.io/apt/kubetaro.sources
+sudo apt update
+sudo apt install kubetaro</pre>
+<p>New versions then come with the rest of your updates.</p>
+</body>
+</html>
